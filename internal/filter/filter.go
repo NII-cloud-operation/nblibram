@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ikawaha/kagome-dict/ipa"
+	"github.com/ikawaha/kagome/v2/tokenizer"
 	"github.com/spf13/viper"
 	"github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect"
@@ -15,10 +17,13 @@ import (
 
 const GitleaksEnvVar = "NBLIBRAM_GITLEAKS_CONFIG"
 
+const personNameRuleID = "person-name"
+
 type Sanitizer struct {
-	detector *detect.Detector
-	valueMap map[string]replacement
-	counter  map[string]int
+	detector  *detect.Detector
+	tokenizer *tokenizer.Tokenizer
+	valueMap  map[string]replacement
+	counter   map[string]int
 }
 
 type replacement struct {
@@ -26,49 +31,105 @@ type replacement struct {
 	num    int
 }
 
-func NewSanitizer(detector *detect.Detector) *Sanitizer {
-	return &Sanitizer{
-		detector: detector,
-		valueMap: make(map[string]replacement),
-		counter:  make(map[string]int),
-	}
+// hit is a byte range of the text to be replaced by the label of value.
+type hit struct {
+	start, end int
+	value      string
+	ruleID     string
 }
 
+func NewSanitizer(detector *detect.Detector) (*Sanitizer, error) {
+	t, err := tokenizer.New(ipa.Dict(), tokenizer.OmitBosEos())
+	if err != nil {
+		return nil, fmt.Errorf("loading morphological dictionary: %w", err)
+	}
+	return &Sanitizer{
+		detector:  detector,
+		tokenizer: t,
+		valueMap:  make(map[string]replacement),
+		counter:   make(map[string]int),
+	}, nil
+}
+
+// Sanitize replaces secrets found by gitleaks, then person names found by
+// morphological analysis that do not overlap a secret.
 func (s *Sanitizer) Sanitize(text string) string {
+	var accepted []hit
+	for _, h := range append(s.secretHits(text), s.nameHits(text)...) {
+		if !overlaps(accepted, h) {
+			accepted = append(accepted, h)
+		}
+	}
+	if len(accepted) == 0 {
+		return text
+	}
+	sort.Slice(accepted, func(i, j int) bool { return accepted[i].start < accepted[j].start })
+
+	var out strings.Builder
+	last := 0
+	for _, h := range accepted {
+		out.WriteString(text[last:h.start])
+		out.WriteString(s.labelFor(h.value, h.ruleID))
+		last = h.end
+	}
+	out.WriteString(text[last:])
+	return out.String()
+}
+
+// secretHits returns every occurrence of each secret gitleaks reports,
+// longer secrets first so that "192.168.0.100" wins over "192.168.0.1".
+func (s *Sanitizer) secretHits(text string) []hit {
 	findings := s.detector.Detect(detect.Fragment{
 		Raw:      text,
 		FilePath: "notebook.ipynb",
 	})
-	if len(findings) == 0 {
-		return text
-	}
-
-	// Collect unique secrets, sorted by length descending so that
-	// longer matches are replaced first (e.g. "192.168.0.100" before
-	// "192.168.0.1") to prevent partial-match corruption.
-	type secretInfo struct {
-		secret string
-		ruleID string
-	}
 	seen := map[string]bool{}
-	var secrets []secretInfo
+	var secrets []hit
 	for _, f := range findings {
 		if f.Secret == "" || seen[f.Secret] {
 			continue
 		}
 		seen[f.Secret] = true
-		secrets = append(secrets, secretInfo{f.Secret, f.RuleID})
+		secrets = append(secrets, hit{value: f.Secret, ruleID: f.RuleID})
 	}
-	sort.Slice(secrets, func(i, j int) bool {
-		return len(secrets[i].secret) > len(secrets[j].secret)
+	sort.SliceStable(secrets, func(i, j int) bool {
+		return len(secrets[i].value) > len(secrets[j].value)
 	})
 
-	result := text
-	for _, si := range secrets {
-		label := s.labelFor(si.secret, si.ruleID)
-		result = strings.ReplaceAll(result, si.secret, label)
+	var hits []hit
+	for _, sec := range secrets {
+		for from := 0; ; {
+			i := strings.Index(text[from:], sec.value)
+			if i < 0 {
+				break
+			}
+			start := from + i
+			hits = append(hits, hit{start, start + len(sec.value), sec.value, sec.ruleID})
+			from = start + len(sec.value)
+		}
 	}
-	return result
+	return hits
+}
+
+// nameHits returns the words the IPA dictionary tags as person names.
+func (s *Sanitizer) nameHits(text string) []hit {
+	var hits []hit
+	for _, token := range s.tokenizer.Tokenize(text) {
+		pos := token.POS()
+		if len(pos) > 2 && pos[0] == "名詞" && pos[1] == "固有名詞" && pos[2] == "人名" {
+			hits = append(hits, hit{token.Position, token.Position + len(token.Surface), token.Surface, personNameRuleID})
+		}
+	}
+	return hits
+}
+
+func overlaps(accepted []hit, h hit) bool {
+	for _, a := range accepted {
+		if h.start < a.end && a.start < h.end {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Sanitizer) labelFor(secret, ruleID string) string {
@@ -142,7 +203,7 @@ func LoadDefault(noFilter bool) (*Sanitizer, error) {
 		return nil, fmt.Errorf("gitleaks init: %w", err)
 	}
 
-	return NewSanitizer(detector), nil
+	return NewSanitizer(detector)
 }
 
 func NewDetector(configPath string) (*detect.Detector, error) {

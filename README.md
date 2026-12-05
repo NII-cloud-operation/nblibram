@@ -39,6 +39,8 @@ Mutation commands write the modified notebook JSON to stdout. Use `-i` for in-pl
 
 Both use gitleaks' built-in rules by default. Set `NBLIBRAM_GITLEAKS_CONFIG` to a `.gitleaks.toml` path to add custom rules (e.g. IP addresses, domain names, internal URLs).
 
+`filter` and the query commands also replace Japanese person names, found by morphological analysis with [kagome](https://github.com/ikawaha/kagome) and the IPA dictionary, with `[person-name_N]` labels. `audit` does not report person names.
+
 ### Utility
 
 - `nblibram hash` – compute djb2 hashes for cells (`--query` or `--all`).

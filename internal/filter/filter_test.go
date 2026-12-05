@@ -17,7 +17,11 @@ func newTestSanitizer(t *testing.T) *Sanitizer {
 	if err != nil {
 		t.Fatalf("NewDetector: %v", err)
 	}
-	return NewSanitizer(d)
+	s, err := NewSanitizer(d)
+	if err != nil {
+		t.Fatalf("NewSanitizer: %v", err)
+	}
+	return s
 }
 
 func TestSanitizeDetectsToken(t *testing.T) {
@@ -154,6 +158,32 @@ func TestSanitizeDomainRequiresTLDBoundary(t *testing.T) {
 	input := `name = "example.community"`
 	if result := s.Sanitize(input); result != input {
 		t.Errorf("non-domain was modified: %q", result)
+	}
+}
+
+func TestSanitizePersonName(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "担当は田中さんです。田中さんと佐藤さんが確認した。"
+	want := "担当は[person-name_1]さんです。[person-name_1]さんと[person-name_2]さんが確認した。"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("SECURITY: person names were not sanitized as expected: %q", result)
+	}
+}
+
+func TestSanitizePersonNameLeavesWordsContainingIt(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "誠実に対応する。誠さんに連絡。"
+	want := "誠実に対応する。[person-name_1]さんに連絡。"
+	if result := s.Sanitize(input); result != want {
+		t.Errorf("word containing a name was modified: %q", result)
+	}
+}
+
+func TestSanitizeCodeWithoutNames(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "df = pd.read_csv('data.csv')  # データを読み込む"
+	if result := s.Sanitize(input); result != input {
+		t.Errorf("text without names was modified: %q", result)
 	}
 }
 
