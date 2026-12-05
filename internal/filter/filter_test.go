@@ -17,7 +17,11 @@ func newTestSanitizer(t *testing.T) *Sanitizer {
 	if err != nil {
 		t.Fatalf("NewDetector: %v", err)
 	}
-	return NewSanitizer(d)
+	s, err := NewSanitizer(d)
+	if err != nil {
+		t.Fatalf("NewSanitizer: %v", err)
+	}
+	return s
 }
 
 func TestSanitizeDetectsToken(t *testing.T) {
@@ -134,13 +138,79 @@ func TestSanitizeIPv4PrefixOverlap(t *testing.T) {
 
 func TestSanitizeDomain(t *testing.T) {
 	s := newTestSanitizer(t)
-	input := `url = "api.example.com"`
+	input := `url = "https://api.example.com/v1"`
 	result := s.Sanitize(input)
-	if strings.Contains(result, "api.example.com") {
-		t.Fatal("SECURITY: domain name was not sanitized")
+	if result != `url = "https://[domain-name_1]/v1"` {
+		t.Fatalf("SECURITY: domain name was not sanitized as a whole: %q", result)
 	}
-	if !strings.Contains(result, "[domain-name_") {
-		t.Errorf("expected [domain-name_N] label, got %q", result)
+}
+
+func TestSanitizeDomainLeavesUnrelatedText(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := `!pip install numpy --index-url https://api.example.com`
+	if result := s.Sanitize(input); result != `!pip install numpy --index-url https://[domain-name_1]` {
+		t.Errorf("text around a domain was modified: %q", result)
+	}
+}
+
+func TestSanitizeDomainRequiresTLDBoundary(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := `name = "example.community"`
+	if result := s.Sanitize(input); result != input {
+		t.Errorf("non-domain was modified: %q", result)
+	}
+}
+
+func TestSanitizeIPv4AfterANSIColor(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "\x1b[0;33m203.0.113.11 | CHANGED | rc=0 >>\x1b[0m\n"
+	want := "\x1b[0;33m[ipv4-address_1] | CHANGED | rc=0 >>\x1b[0m\n"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("SECURITY: IP address after ANSI color was not sanitized: %q", result)
+	}
+}
+
+func TestSanitizeDomainAfterANSIColor(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "\x1b[0;32mok: [api.example.com]\x1b[0m"
+	want := "\x1b[0;32mok: [[domain-name_1]]\x1b[0m"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("SECURITY: domain after ANSI color was not sanitized: %q", result)
+	}
+}
+
+func TestSanitizeANSIColorBeforeDomainKeepsEscape(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "\x1b[0;33mapi.example.com\x1b[0m"
+	want := "\x1b[0;33m[domain-name_1]\x1b[0m"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("ANSI escape was corrupted or domain not sanitized: %q", result)
+	}
+}
+
+func TestSanitizePersonName(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "担当は田中さんです。田中さんと佐藤さんが確認した。"
+	want := "担当は[person-name_1]さんです。[person-name_1]さんと[person-name_2]さんが確認した。"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("SECURITY: person names were not sanitized as expected: %q", result)
+	}
+}
+
+func TestSanitizePersonNameLeavesWordsContainingIt(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "誠実に対応する。誠さんに連絡。"
+	want := "誠実に対応する。[person-name_1]さんに連絡。"
+	if result := s.Sanitize(input); result != want {
+		t.Errorf("word containing a name was modified: %q", result)
+	}
+}
+
+func TestSanitizeCodeWithoutNames(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "df = pd.read_csv('data.csv')  # データを読み込む"
+	if result := s.Sanitize(input); result != input {
+		t.Errorf("text without names was modified: %q", result)
 	}
 }
 
@@ -270,16 +340,100 @@ func TestSanitizeHeadings(t *testing.T) {
 }
 
 func TestLoadDefaultNoFilter(t *testing.T) {
-	s := LoadDefault(true)
+	s, err := LoadDefault(true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if s != nil {
 		t.Error("expected nil when noFilter=true")
 	}
 }
 
 func TestLoadDefaultWithFilter(t *testing.T) {
-	s := LoadDefault(false)
+	s, err := LoadDefault(false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if s == nil {
 		t.Error("expected non-nil sanitizer")
+	}
+}
+
+func TestLoadDefaultInvalidConfig(t *testing.T) {
+	path := t.TempDir() + "/.gitleaks.toml"
+	if err := os.WriteFile(path, []byte("[[rules]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(GitleaksEnvVar, path)
+
+	s, err := LoadDefault(false)
+	if err == nil {
+		t.Fatal("SECURITY: invalid gitleaks config must fail instead of disabling the filter")
+	}
+	if s != nil {
+		t.Error("expected nil sanitizer on error")
+	}
+}
+
+func TestFilterRunInvalidConfigFails(t *testing.T) {
+	path := t.TempDir() + "/.gitleaks.toml"
+	if err := os.WriteFile(path, []byte("[[rules]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(GitleaksEnvVar, path)
+
+	if err := Run([]string{"--file", "../../testdata/basic.ipynb"}); err == nil {
+		t.Fatal("SECURITY: filter must fail instead of passing the notebook through unsanitized")
+	}
+}
+
+func TestSanitizePatterns(t *testing.T) {
+	s := newTestSanitizer(t)
+	if err := s.AddPatterns([]string{`host-\d+`, `tanaka`}); err != nil {
+		t.Fatal(err)
+	}
+	input := "host-01 host-02 tanaka host-01"
+	want := "[param1_1] [param1_2] [param2_1] [param1_1]"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("SECURITY: patterns were not sanitized as expected: %q", result)
+	}
+}
+
+func TestSanitizePatternTakesPrecedence(t *testing.T) {
+	s := newTestSanitizer(t)
+	if err := s.AddPatterns([]string{`api\.example\.com`}); err != nil {
+		t.Fatal(err)
+	}
+	input := "url = https://api.example.com"
+	want := "url = https://[param1_1]"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("pattern match was not preferred over built-in rules: %q", result)
+	}
+}
+
+func TestAddPatternsInvalid(t *testing.T) {
+	s := newTestSanitizer(t)
+	if err := s.AddPatterns([]string{`(`}); err == nil {
+		t.Fatal("expected error for invalid pattern")
+	}
+}
+
+func TestFilterRunWithPattern(t *testing.T) {
+	nbJSON := `{"cells":[{"cell_type":"code","metadata":{},"outputs":[],"source":["project = 'alpha-secret'"]}],"nbformat":4,"nbformat_minor":5}`
+	old := os.Stdin
+	r, w, _ := os.Pipe()
+	w.WriteString(nbJSON)
+	w.Close()
+	os.Stdin = r
+	defer func() { os.Stdin = old }()
+
+	out := captureStdout(t, func() {
+		if err := Run([]string{"--pattern", `alpha-\w+`}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(out, "alpha-secret") || !strings.Contains(out, "[param1_1]") {
+		t.Fatalf("SECURITY: --pattern match was not sanitized: %s", out)
 	}
 }
 
@@ -381,7 +535,7 @@ func TestSanitizeRawNotebook(t *testing.T) {
 	sanitize := s.Sanitize
 
 	for i, raw := range notebook.CellsRaw {
-		notebook.CellsRaw[i], err = nb.SanitizeCellRaw(raw, sanitize)
+		notebook.CellsRaw[i], err = nb.SanitizeCellRaw(raw, sanitize, func(_, _, data string) (string, error) { return data, nil })
 		if err != nil {
 			t.Fatal(err)
 		}

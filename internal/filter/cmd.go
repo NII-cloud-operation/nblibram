@@ -1,24 +1,31 @@
 package filter
 
 import (
+	"errors"
 	"flag"
-	"io"
+	"fmt"
 	"os"
 
 	nb "github.com/nii-cloud/nblibram/internal/notebook"
 )
 
-func Run(args []string) error {
+func Run(args []string) (err error) {
 	fs := flag.NewFlagSet("filter", flag.ExitOnError)
 	file := fs.String("file", "", "path to .ipynb (defaults to stdin)")
 	inPlace := fs.Bool("i", false, "modify file in place")
+	var patterns nb.MultiFlag
+	fs.Var(&patterns, "pattern", "regexp to mask as [paramN_M], N being its position among --pattern (repeatable)")
+	blackout := fs.Bool("blackout-images", false, "black out every image entirely instead of the text OCR finds in it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	sanitizer := LoadDefault(false)
-	if sanitizer == nil {
-		return passThrough(*file)
+	sanitizer, err := LoadDefault(false)
+	if err != nil {
+		return err
+	}
+	if err := sanitizer.AddPatterns(patterns); err != nil {
+		return err
 	}
 
 	notebook, err := nb.Read(*file)
@@ -27,10 +34,15 @@ func Run(args []string) error {
 	}
 
 	sanitize := sanitizer.Sanitize
+	images := NewImageRedactor(sanitizer, *blackout, StartRapidOCR, os.Stderr)
+	defer func() { err = errors.Join(err, images.Close()) }()
 
 	// Sanitize each cell's raw JSON
 	for i, raw := range notebook.CellsRaw {
-		notebook.CellsRaw[i], err = nb.SanitizeCellRaw(raw, sanitize)
+		image := func(where, mime, data string) (string, error) {
+			return images.Redact(fmt.Sprintf("cell %d %s", i, where), mime, data)
+		}
+		notebook.CellsRaw[i], err = nb.SanitizeCellRaw(raw, sanitize, image)
 		if err != nil {
 			return err
 		}
@@ -40,18 +52,4 @@ func Run(args []string) error {
 	notebook.SanitizeRawTopField("metadata", sanitize)
 
 	return notebook.Write(*file, *inPlace)
-}
-
-func passThrough(file string) error {
-	var input io.Reader = os.Stdin
-	if file != "" {
-		f, err := os.Open(file)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		input = f
-	}
-	_, err := io.Copy(os.Stdout, input)
-	return err
 }

@@ -53,7 +53,11 @@ func Run(args []string) error {
 	}
 
 	cell := notebook.Cells[startIdx]
-	if sanitizer := filter.LoadDefault(*noFilter); sanitizer != nil {
+	sanitizer, err := filter.LoadDefault(*noFilter)
+	if err != nil {
+		return err
+	}
+	if sanitizer != nil {
 		sanitizer.SanitizeCells([]nb.Cell{cell})
 	}
 
