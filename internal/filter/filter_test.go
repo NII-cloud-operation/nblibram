@@ -387,6 +387,56 @@ func TestFilterRunInvalidConfigFails(t *testing.T) {
 	}
 }
 
+func TestSanitizePatterns(t *testing.T) {
+	s := newTestSanitizer(t)
+	if err := s.AddPatterns([]string{`host-\d+`, `tanaka`}); err != nil {
+		t.Fatal(err)
+	}
+	input := "host-01 host-02 tanaka host-01"
+	want := "[param1_1] [param1_2] [param2_1] [param1_1]"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("SECURITY: patterns were not sanitized as expected: %q", result)
+	}
+}
+
+func TestSanitizePatternTakesPrecedence(t *testing.T) {
+	s := newTestSanitizer(t)
+	if err := s.AddPatterns([]string{`api\.example\.com`}); err != nil {
+		t.Fatal(err)
+	}
+	input := "url = https://api.example.com"
+	want := "url = https://[param1_1]"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("pattern match was not preferred over built-in rules: %q", result)
+	}
+}
+
+func TestAddPatternsInvalid(t *testing.T) {
+	s := newTestSanitizer(t)
+	if err := s.AddPatterns([]string{`(`}); err == nil {
+		t.Fatal("expected error for invalid pattern")
+	}
+}
+
+func TestFilterRunWithPattern(t *testing.T) {
+	nbJSON := `{"cells":[{"cell_type":"code","metadata":{},"outputs":[],"source":["project = 'alpha-secret'"]}],"nbformat":4,"nbformat_minor":5}`
+	old := os.Stdin
+	r, w, _ := os.Pipe()
+	w.WriteString(nbJSON)
+	w.Close()
+	os.Stdin = r
+	defer func() { os.Stdin = old }()
+
+	out := captureStdout(t, func() {
+		if err := Run([]string{"--pattern", `alpha-\w+`}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(out, "alpha-secret") || !strings.Contains(out, "[param1_1]") {
+		t.Fatalf("SECURITY: --pattern match was not sanitized: %s", out)
+	}
+}
+
 func TestNewDetectorDefault(t *testing.T) {
 	d, err := NewDetector("")
 	if err != nil {

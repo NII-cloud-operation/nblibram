@@ -34,7 +34,7 @@ Mutation commands write the modified notebook JSON to stdout. Use `-i` for in-pl
 
 ### Filter & Audit
 
-- `nblibram filter` – sanitize sensitive information in a notebook (`-i` for in-place).
+- `nblibram filter` – sanitize sensitive information in a notebook (`-i` for in-place). `--pattern REGEXP` (repeatable) masks extra matches as `[paramN_M]`, N being the pattern's position.
 - `nblibram audit` – check for leaked secrets without modifying the notebook. Exits 1 if leaks are found (`--format text|json`).
 
 Both use gitleaks' built-in rules by default. Set `NBLIBRAM_GITLEAKS_CONFIG` to a `.gitleaks.toml` path to add custom rules (e.g. IP addresses, domain names, internal URLs).

@@ -23,6 +23,7 @@ const personNameRuleID = "person-name"
 type Sanitizer struct {
 	detector  *detect.Detector
 	tokenizer *tokenizer.Tokenizer
+	patterns  []*regexp.Regexp
 	valueMap  map[string]replacement
 	counter   map[string]int
 }
@@ -56,8 +57,22 @@ func NewSanitizer(detector *detect.Detector) (*Sanitizer, error) {
 // tracebacks and Ansible output.
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 
-// Sanitize replaces secrets found by gitleaks, then person names found by
-// morphological analysis that do not overlap a secret.
+// AddPatterns adds user patterns; matches of the Nth pattern are labeled
+// [paramN_M].
+func (s *Sanitizer) AddPatterns(patterns []string) error {
+	for _, p := range patterns {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return fmt.Errorf("invalid --pattern %q: %w", p, err)
+		}
+		s.patterns = append(s.patterns, re)
+	}
+	return nil
+}
+
+// Sanitize replaces matches of the user patterns, then secrets found by
+// gitleaks, then person names found by morphological analysis; a match
+// overlapping an earlier one is left to the earlier one.
 func (s *Sanitizer) Sanitize(text string) string {
 	// Detect on a copy with ANSI sequences blanked to the same length, so
 	// that "\x1b[0;33m10.0.0.1" still has a word boundary before the
@@ -66,7 +81,10 @@ func (s *Sanitizer) Sanitize(text string) string {
 		return strings.Repeat(" ", len(m))
 	})
 	var accepted []hit
-	for _, h := range append(s.secretHits(plain), s.nameHits(plain)...) {
+	candidates := s.patternHits(plain)
+	candidates = append(candidates, s.secretHits(plain)...)
+	candidates = append(candidates, s.nameHits(plain)...)
+	for _, h := range candidates {
 		if !overlaps(accepted, h) {
 			accepted = append(accepted, h)
 		}
@@ -85,6 +103,20 @@ func (s *Sanitizer) Sanitize(text string) string {
 	}
 	out.WriteString(text[last:])
 	return out.String()
+}
+
+func (s *Sanitizer) patternHits(text string) []hit {
+	var hits []hit
+	for i, re := range s.patterns {
+		ruleID := fmt.Sprintf("param%d", i+1)
+		for _, loc := range re.FindAllStringIndex(text, -1) {
+			if loc[0] == loc[1] {
+				continue
+			}
+			hits = append(hits, hit{loc[0], loc[1], text[loc[0]:loc[1]], ruleID})
+		}
+	}
+	return hits
 }
 
 // secretHits returns every occurrence of each secret gitleaks reports,
