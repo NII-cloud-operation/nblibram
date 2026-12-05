@@ -161,6 +161,33 @@ func TestSanitizeDomainRequiresTLDBoundary(t *testing.T) {
 	}
 }
 
+func TestSanitizeIPv4AfterANSIColor(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "\x1b[0;33m203.0.113.11 | CHANGED | rc=0 >>\x1b[0m\n"
+	want := "\x1b[0;33m[ipv4-address_1] | CHANGED | rc=0 >>\x1b[0m\n"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("SECURITY: IP address after ANSI color was not sanitized: %q", result)
+	}
+}
+
+func TestSanitizeDomainAfterANSIColor(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "\x1b[0;32mok: [api.example.com]\x1b[0m"
+	want := "\x1b[0;32mok: [[domain-name_1]]\x1b[0m"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("SECURITY: domain after ANSI color was not sanitized: %q", result)
+	}
+}
+
+func TestSanitizeANSIColorBeforeDomainKeepsEscape(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := "\x1b[0;33mapi.example.com\x1b[0m"
+	want := "\x1b[0;33m[domain-name_1]\x1b[0m"
+	if result := s.Sanitize(input); result != want {
+		t.Fatalf("ANSI escape was corrupted or domain not sanitized: %q", result)
+	}
+}
+
 func TestSanitizePersonName(t *testing.T) {
 	s := newTestSanitizer(t)
 	input := "担当は田中さんです。田中さんと佐藤さんが確認した。"

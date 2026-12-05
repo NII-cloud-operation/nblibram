@@ -3,6 +3,7 @@ package filter
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -51,11 +52,21 @@ func NewSanitizer(detector *detect.Detector) (*Sanitizer, error) {
 	}, nil
 }
 
+// ansiEscape matches ANSI CSI sequences such as the colors in Jupyter
+// tracebacks and Ansible output.
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
 // Sanitize replaces secrets found by gitleaks, then person names found by
 // morphological analysis that do not overlap a secret.
 func (s *Sanitizer) Sanitize(text string) string {
+	// Detect on a copy with ANSI sequences blanked to the same length, so
+	// that "\x1b[0;33m10.0.0.1" still has a word boundary before the
+	// address while the byte offsets stay valid for text.
+	plain := ansiEscape.ReplaceAllStringFunc(text, func(m string) string {
+		return strings.Repeat(" ", len(m))
+	})
 	var accepted []hit
-	for _, h := range append(s.secretHits(text), s.nameHits(text)...) {
+	for _, h := range append(s.secretHits(plain), s.nameHits(plain)...) {
 		if !overlaps(accepted, h) {
 			accepted = append(accepted, h)
 		}
