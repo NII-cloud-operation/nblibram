@@ -2,8 +2,6 @@ package filter
 
 import (
 	"flag"
-	"io"
-	"os"
 
 	nb "github.com/nii-cloud/nblibram/internal/notebook"
 )
@@ -16,9 +14,9 @@ func Run(args []string) error {
 		return err
 	}
 
-	sanitizer := LoadDefault(false)
-	if sanitizer == nil {
-		return passThrough(*file)
+	sanitizer, err := LoadDefault(false)
+	if err != nil {
+		return err
 	}
 
 	notebook, err := nb.Read(*file)
@@ -40,18 +38,4 @@ func Run(args []string) error {
 	notebook.SanitizeRawTopField("metadata", sanitize)
 
 	return notebook.Write(*file, *inPlace)
-}
-
-func passThrough(file string) error {
-	var input io.Reader = os.Stdin
-	if file != "" {
-		f, err := os.Open(file)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		input = f
-	}
-	_, err := io.Copy(os.Stdout, input)
-	return err
 }

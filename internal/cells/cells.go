@@ -55,7 +55,11 @@ func Run(args []string) error {
 		return err
 	}
 
-	if sanitizer := filter.LoadDefault(*noFilter); sanitizer != nil {
+	sanitizer, err := filter.LoadDefault(*noFilter)
+	if err != nil {
+		return err
+	}
+	if sanitizer != nil {
 		for i := range sections {
 			sanitizer.SanitizeCells(sections[i].Cells)
 		}

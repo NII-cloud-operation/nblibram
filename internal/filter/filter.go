@@ -127,9 +127,9 @@ func (s *Sanitizer) SanitizeHeadings(headings []nb.Heading) {
 	}
 }
 
-func LoadDefault(noFilter bool) *Sanitizer {
+func LoadDefault(noFilter bool) (*Sanitizer, error) {
 	if noFilter {
-		return nil
+		return nil, nil
 	}
 
 	path := os.Getenv(GitleaksEnvVar)
@@ -139,11 +139,10 @@ func LoadDefault(noFilter bool) *Sanitizer {
 
 	detector, err := NewDetector(path)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "nblibram: gitleaks init: %v\n", err)
-		return nil
+		return nil, fmt.Errorf("gitleaks init: %w", err)
 	}
 
-	return NewSanitizer(detector)
+	return NewSanitizer(detector), nil
 }
 
 func NewDetector(configPath string) (*detect.Detector, error) {

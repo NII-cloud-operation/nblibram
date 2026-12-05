@@ -27,7 +27,10 @@ func Run(args []string) error {
 		return err
 	}
 
-	sanitizer := filter.LoadDefault(*noFilter)
+	sanitizer, err := filter.LoadDefault(*noFilter)
+	if err != nil {
+		return err
+	}
 
 	headings := nb.CollectHeadings(notebook, *words)
 	if len(headings) == 0 {

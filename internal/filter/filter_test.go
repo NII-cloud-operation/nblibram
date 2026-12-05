@@ -283,16 +283,50 @@ func TestSanitizeHeadings(t *testing.T) {
 }
 
 func TestLoadDefaultNoFilter(t *testing.T) {
-	s := LoadDefault(true)
+	s, err := LoadDefault(true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if s != nil {
 		t.Error("expected nil when noFilter=true")
 	}
 }
 
 func TestLoadDefaultWithFilter(t *testing.T) {
-	s := LoadDefault(false)
+	s, err := LoadDefault(false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if s == nil {
 		t.Error("expected non-nil sanitizer")
+	}
+}
+
+func TestLoadDefaultInvalidConfig(t *testing.T) {
+	path := t.TempDir() + "/.gitleaks.toml"
+	if err := os.WriteFile(path, []byte("[[rules]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(GitleaksEnvVar, path)
+
+	s, err := LoadDefault(false)
+	if err == nil {
+		t.Fatal("SECURITY: invalid gitleaks config must fail instead of disabling the filter")
+	}
+	if s != nil {
+		t.Error("expected nil sanitizer on error")
+	}
+}
+
+func TestFilterRunInvalidConfigFails(t *testing.T) {
+	path := t.TempDir() + "/.gitleaks.toml"
+	if err := os.WriteFile(path, []byte("[[rules]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(GitleaksEnvVar, path)
+
+	if err := Run([]string{"--file", "../../testdata/basic.ipynb"}); err == nil {
+		t.Fatal("SECURITY: filter must fail instead of passing the notebook through unsanitized")
 	}
 }
 
