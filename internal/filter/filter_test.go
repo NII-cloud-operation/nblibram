@@ -535,7 +535,7 @@ func TestSanitizeRawNotebook(t *testing.T) {
 	sanitize := s.Sanitize
 
 	for i, raw := range notebook.CellsRaw {
-		notebook.CellsRaw[i], err = nb.SanitizeCellRaw(raw, sanitize)
+		notebook.CellsRaw[i], err = nb.SanitizeCellRaw(raw, sanitize, func(_, _, data string) (string, error) { return data, nil })
 		if err != nil {
 			t.Fatal(err)
 		}

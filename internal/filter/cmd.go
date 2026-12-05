@@ -30,10 +30,11 @@ func Run(args []string) error {
 	}
 
 	sanitize := sanitizer.Sanitize
+	keepImage := func(_, _, data string) (string, error) { return data, nil }
 
 	// Sanitize each cell's raw JSON
 	for i, raw := range notebook.CellsRaw {
-		notebook.CellsRaw[i], err = nb.SanitizeCellRaw(raw, sanitize)
+		notebook.CellsRaw[i], err = nb.SanitizeCellRaw(raw, sanitize, keepImage)
 		if err != nil {
 			return err
 		}

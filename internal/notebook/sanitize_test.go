@@ -93,7 +93,7 @@ func TestSanitizeRawValueArray(t *testing.T) {
 
 func TestSanitizeCellRaw(t *testing.T) {
 	cell := json.RawMessage(`{"cell_type":"code","source":["line1"],"metadata":{"key":"val"},"outputs":[]}`)
-	out, err := SanitizeCellRaw(cell, strings.ToUpper)
+	out, err := SanitizeCellRaw(cell, strings.ToUpper, keepImage)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestSanitizeCellRaw(t *testing.T) {
 
 func TestSanitizeCellRawWithOutputs(t *testing.T) {
 	cell := json.RawMessage(`{"cell_type":"code","source":[],"metadata":{},"outputs":[{"output_type":"stream","text":["hello"],"data":{"text/plain":"world"},"evalue":"err"}]}`)
-	out, err := SanitizeCellRaw(cell, strings.ToUpper)
+	out, err := SanitizeCellRaw(cell, strings.ToUpper, keepImage)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,4 +151,52 @@ func TestSanitizeRawTopFieldMissing(t *testing.T) {
 	nb := loadTestNotebook(t)
 	// Should not panic on non-existent key
 	nb.SanitizeRawTopField("nonexistent", strings.ToUpper)
+}
+
+func keepImage(where, mime, data string) (string, error) { return data, nil }
+
+func TestSanitizeCellRawImages(t *testing.T) {
+	cell := json.RawMessage(`{"cell_type":"markdown","source":["see"],"metadata":{},` +
+		`"attachments":{"a.png":{"image/png":"cGFzcw=="}},` +
+		`"outputs":[{"output_type":"display_data","data":{"image/png":["iVBO","Rw0K"],"image/svg+xml":"<svg>x</svg>","text/plain":"fig"},"metadata":{}}]}`)
+	var seen []string
+	image := func(where, mime, data string) (string, error) {
+		seen = append(seen, where+" "+mime+" "+data)
+		return "REPLACED", nil
+	}
+	out, err := SanitizeCellRaw(cell, strings.ToUpper, image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"attachment a.png image/png cGFzcw==", "output 0 image/png iVBORw0K"}
+	if strings.Join(seen, "|") != strings.Join(want, "|") {
+		t.Fatalf("images passed: %q", seen)
+	}
+	var c struct {
+		Attachments map[string]map[string]string `json:"attachments"`
+		Outputs     []struct {
+			Data map[string]string `json:"data"`
+		} `json:"outputs"`
+	}
+	if err := json.Unmarshal(out, &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Attachments["a.png"]["image/png"] != "REPLACED" {
+		t.Errorf("attachment not replaced: %s", out)
+	}
+	data := c.Outputs[0].Data
+	if data["image/png"] != "REPLACED" || data["image/svg+xml"] != "<SVG>X</SVG>" || data["text/plain"] != "FIG" {
+		t.Errorf("output data: %v", data)
+	}
+}
+
+func TestSanitizeCellRawUnchangedImageKeepsJSON(t *testing.T) {
+	cell := json.RawMessage(`{"cell_type":"code","outputs":[{"data":{"image/png":["iVBO","Rw0K"]}}]}`)
+	out, err := SanitizeCellRaw(cell, strings.ToUpper, keepImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"image/png":["iVBO","Rw0K"]`) {
+		t.Errorf("unchanged image was re-encoded: %s", out)
+	}
 }
