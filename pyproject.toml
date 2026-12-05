@@ -13,6 +13,9 @@ classifiers = [
     "Programming Language :: Go",
 ]
 
+[project.optional-dependencies]
+ocr = ["rapidocr", "onnxruntime"]
+
 [project.urls]
 Homepage = "https://github.com/NII-cloud-operation/nblibram"
 Repository = "https://github.com/NII-cloud-operation/nblibram"

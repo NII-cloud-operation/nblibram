@@ -39,6 +39,8 @@ Mutation commands write the modified notebook JSON to stdout. Use `-i` for in-pl
 
 Both use gitleaks' built-in rules by default. Set `NBLIBRAM_GITLEAKS_CONFIG` to a `.gitleaks.toml` path to add custom rules (e.g. IP addresses, domain names, internal URLs).
 
+`filter` also blacks out images (PNG and JPEG outputs and Markdown attachments) where [RapidOCR](https://github.com/RapidAI/RapidOCR) reads text the rules above match. It runs RapidOCR with the Python next to `nblibram` or in `PATH` (`pip install "nblibram[ocr]"`); without it, images are left as they are. `--blackout-images` blacks out every image entirely instead, without OCR. What was done with each image, and the text read from it with the matches masked, is reported on stderr.
+
 `filter` and the query commands also replace Japanese person names, found by morphological analysis with [kagome](https://github.com/ikawaha/kagome) and the IPA dictionary, with `[person-name_N]` labels. `audit` does not report person names.
 
 ### Utility

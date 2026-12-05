@@ -70,10 +70,17 @@ func (s *Sanitizer) AddPatterns(patterns []string) error {
 	return nil
 }
 
-// Sanitize replaces matches of the user patterns, then secrets found by
-// gitleaks, then person names found by morphological analysis; a match
-// overlapping an earlier one is left to the earlier one.
-func (s *Sanitizer) Sanitize(text string) string {
+// Match is a byte range of a text and the label that replaces it.
+type Match struct {
+	Start, End int
+	Label      string
+}
+
+// Find returns the ranges Sanitize replaces, in text order: matches of the
+// user patterns, then secrets found by gitleaks, then person names found by
+// morphological analysis; a match overlapping an earlier one is left to the
+// earlier one.
+func (s *Sanitizer) Find(text string) []Match {
 	// Detect on a copy with ANSI sequences blanked to the same length, so
 	// that "\x1b[0;33m10.0.0.1" still has a word boundary before the
 	// address while the byte offsets stay valid for text.
@@ -89,17 +96,29 @@ func (s *Sanitizer) Sanitize(text string) string {
 			accepted = append(accepted, h)
 		}
 	}
-	if len(accepted) == 0 {
-		return text
-	}
 	sort.Slice(accepted, func(i, j int) bool { return accepted[i].start < accepted[j].start })
 
+	matches := make([]Match, len(accepted))
+	for i, h := range accepted {
+		matches[i] = Match{h.start, h.end, s.labelFor(h.value, h.ruleID)}
+	}
+	return matches
+}
+
+func (s *Sanitizer) Sanitize(text string) string {
+	return replaceMatches(text, s.Find(text))
+}
+
+func replaceMatches(text string, matches []Match) string {
+	if len(matches) == 0 {
+		return text
+	}
 	var out strings.Builder
 	last := 0
-	for _, h := range accepted {
-		out.WriteString(text[last:h.start])
-		out.WriteString(s.labelFor(h.value, h.ruleID))
-		last = h.end
+	for _, m := range matches {
+		out.WriteString(text[last:m.Start])
+		out.WriteString(m.Label)
+		last = m.End
 	}
 	out.WriteString(text[last:])
 	return out.String()
