@@ -134,13 +134,26 @@ func TestSanitizeIPv4PrefixOverlap(t *testing.T) {
 
 func TestSanitizeDomain(t *testing.T) {
 	s := newTestSanitizer(t)
-	input := `url = "api.example.com"`
+	input := `url = "https://api.example.com/v1"`
 	result := s.Sanitize(input)
-	if strings.Contains(result, "api.example.com") {
-		t.Fatal("SECURITY: domain name was not sanitized")
+	if result != `url = "https://[domain-name_1]/v1"` {
+		t.Fatalf("SECURITY: domain name was not sanitized as a whole: %q", result)
 	}
-	if !strings.Contains(result, "[domain-name_") {
-		t.Errorf("expected [domain-name_N] label, got %q", result)
+}
+
+func TestSanitizeDomainLeavesUnrelatedText(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := `!pip install numpy --index-url https://api.example.com`
+	if result := s.Sanitize(input); result != `!pip install numpy --index-url https://[domain-name_1]` {
+		t.Errorf("text around a domain was modified: %q", result)
+	}
+}
+
+func TestSanitizeDomainRequiresTLDBoundary(t *testing.T) {
+	s := newTestSanitizer(t)
+	input := `name = "example.community"`
+	if result := s.Sanitize(input); result != input {
+		t.Errorf("non-domain was modified: %q", result)
 	}
 }
 

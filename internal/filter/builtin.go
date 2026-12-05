@@ -24,7 +24,8 @@ var builtinRules = []config.Rule{
 	{
 		RuleID:      "domain-name",
 		Description: "Detects domain names",
-		Regex:       regexp.MustCompile(`[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.(com|org|net|jp|io|dev|local|internal)`),
+		// Groups must be non-capturing: gitleaks takes the first capture group as the secret.
+		Regex: regexp.MustCompile(`[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.(?:com|org|net|jp|io|dev|local|internal)\b`),
 	},
 }
 
